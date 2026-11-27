@@ -610,6 +610,54 @@ class CachedPointsTest(CourseTestCase):
         self.assertFalse(entry.unofficial)
         self.assertEqual(entry.points, 50)
 
+    def test_unrevealed_points_after_privileged_cache_rebuild(self):
+        chapter = CourseChapter.objects.create(
+            name="Exam chapter",
+            course_module=self.module,
+            category=self.category,
+            url="exam-chapter",
+        )
+        self.exercise.parent = chapter
+        self.exercise.grading_mode = BaseExercise.GRADING_MODE.LAST
+        self.exercise.submission_feedback_reveal_rule = RevealRule.objects.create(
+            trigger=RevealRule.TRIGGER.MANUAL,
+        )
+        self.exercise.save()
+
+        before = CachedPoints(self.instance, self.student)
+        visible_total = before.total().points
+        visible_module = before.find(self.module)[0].points
+        visible_category = before.data.categories[self.category.id].points
+
+        submission = Submission.objects.create(exercise=self.exercise)
+        submission.submitters.add(self.student.userprofile)
+        submission.set_points(1, 1)
+        submission.set_ready()
+        submission.save()
+
+        privileged = CachedPoints(self.instance, self.student, show_unrevealed=True)
+        self.assertEqual(privileged.find(chapter)[0].points, self.exercise.max_points)
+        self.assertEqual(privileged.total().points, visible_total + self.exercise.max_points)
+
+        student = CachedPoints(self.instance, self.student)
+        chapter_entry = student.find(chapter)[0]
+        module_entry = student.find(self.module)[0]
+        exercise_entry = chapter_entry.children[0]
+        self.assertEqual(chapter_entry.formatted_points, "?")
+        self.assertEqual(exercise_entry.formatted_points, "?")
+        self.assertIs(exercise_entry.best_submission.exercise, exercise_entry)
+        self.assertEqual(module_entry.formatted_points, f"{visible_module}+")
+        self.assertEqual(student.data.categories[self.category.id].formatted_points, f"{visible_category}+")
+        self.assertEqual(student.total().formatted_points, f"{visible_total}+")
+
+        rule = self.exercise.submission_feedback_reveal_rule
+        rule.currently_revealed = True
+        rule.save(update_fields=["currently_revealed"])
+
+        revealed = CachedPoints(self.instance, self.student)
+        self.assertEqual(revealed.find(chapter)[0].points, self.exercise.max_points)
+        self.assertEqual(revealed.total().formatted_points, str(visible_total + self.exercise.max_points))
+
     def test_is_revealed(self):
         module_chapter = CourseChapter.objects.create(
             name="test course chapter",

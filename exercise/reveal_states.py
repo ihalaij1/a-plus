@@ -82,10 +82,7 @@ class ExerciseRevealState(BaseRevealState):
         # cache entry is fetched here.
         if isinstance(exercise, BaseExercise):
             from .cache.points import ExercisePoints # pylint: disable=import-outside-toplevel
-            # 'True' is always passed to CachedPoints as the show_unrevealed argument
-            # because we need to know the actual points.
-            entry = ExercisePoints.get(exercise, student, True)
-            self.cache = entry
+            self.cache = ExercisePoints.get(exercise, student)
         else:
             self.cache = exercise
 
@@ -93,7 +90,7 @@ class ExerciseRevealState(BaseRevealState):
         self.max_deviation: Optional[DeadlineRuleDeviation] = None
 
     def get_points(self) -> Optional[int]:
-        return self.cache.points
+        return self.cache._true_points
 
     def get_max_points(self) -> Optional[int]:
         return self.cache.max_points
@@ -136,6 +133,7 @@ class ModuleRevealState(BaseRevealState):
     def __init__(self, module: ModulePoints):
         ...
     def __init__(self, module: Union[CourseModule, ModulePoints], student: Optional[User] = None):
+        self._use_visible_points = not isinstance(module, CourseModule)
         if isinstance(module, CourseModule):
             from .cache.points import CachedPoints # pylint: disable=import-outside-toplevel
             cached_points = CachedPoints(module.course_instance, student, True)
@@ -173,8 +171,11 @@ class ModuleRevealState(BaseRevealState):
         return max(deadlines)
 
     def get_points(self) -> Optional[int]:
-        points = sum(exercise.points for exercise in self.exercises)
-        return points
+        """Use student-visible points when evaluating a cached module's model answer rule."""
+        return sum(
+            exercise._points if self._use_visible_points else exercise._true_points
+            for exercise in self.exercises
+        )
 
     def get_max_points(self) -> Optional[int]:
         return self.module.max_points
